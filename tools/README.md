@@ -1,87 +1,52 @@
-# `tools/` — maintenance gates
+# Tools
 
-Standard library only, no build step — run them with `python3 tools/<name>.py`.
+Standard-library-only Python maintenance and release gates — no build step, run directly with `python3`.
 
-| Tool                | Asks                                                            |
-| ------------------- | --------------------------------------------------------------- |
-| `version_parity.py` | do every mirror of `build.zig.zon`'s `.version` still agree, and does the release bot know about each one? |
-| `registry_readme.py` | does every relative link in `README.md` still resolve, so no published page carries a dead one? |
-| `relock.py` | does `Cargo.lock` still pin our own packages at the versions the manifests beside them declare — and if not, fix it? |
+| Tool | Purpose |
+| --- | --- |
+| [`version_parity.py`](version_parity.py) | Verifies every `x-release-please-version` mirror matches `build.zig.zon`'s `.version` and is listed in `release-please-config.json` |
+| [`registry_readme.py`](registry_readme.py) | Rewrites relative `README.md` links into absolute GitHub URLs for PyPI and crates.io, and checks link validity (including `bindings/go/README.md`) |
+| [`relock.py`](relock.py) | Re-pins local `path`-dependency versions in `Cargo.lock` to match their `Cargo.toml` files without contacting a registry |
+| [`copyright/`](copyright/README.md) | Verifies (and optionally adds) copyright headers across source files while honoring `.copyright.json` exclusions |
 
-```bash
-python3 tools/version_parity.py          # the gate (CI's `version` job)
-python3 tools/version_parity.py --json   # the mirrors it found, for a machine
+## Version parity (`version_parity.py`)
+
+`build.zig.zon`'s `.version` is the single version authority for `blast`. Zig, Rust, and Python read it at build or package time; the remaining publishing manifests carry `x-release-please-version` markers rewritten by the release bot. `version_parity.py` discovers every marked line by walking the tree and fails if any copy drifted or is missing from `release-please-config.json`'s `extra-files`.
+
+Sibling dependencies (`irregex`, `relate`, `gist`) version on their own schedules and are pinned as dependencies, never mirrored here.
+
+```sh
+python3 tools/version_parity.py        # CI gate
+python3 tools/version_parity.py --json # machine-readable report
 ```
 
-## The lock nobody rewrites
+## Registry READMEs (`registry_readme.py`)
 
-`version_parity.py` above covers the manifests, because a manifest carries a
-marker the release bot can find. A lockfile carries none: it is resolver output,
-and the resolver is normally the only thing that writes it. So the version it
-records for `blast-search` falls behind the moment release-please bumps
-`Cargo.toml`, and the one it records for `irgx` goes stale on irregex's schedule
-rather than on ours — this repository can wake up with a stale lock because a
-sibling released overnight.
+PyPI and crates.io render a package's README away from GitHub, where relative links 404 or point at the wrong path. `registry_readme.py` absolutizes every relative link against the manifest's `repository` URL (`raw` for images, `tree` or `blob` by disk type), lowers GitHub alert blocks, and fails on any missing target.
 
-Nothing in CI notices, because nothing in CI passes `--locked`. `cargo publish`
-does, deliberately: the point is to ship the graph that was tested rather than
-whatever the index offers at upload time. So it surfaces at the one moment it is
-most expensive — relate's v1.1.0 and two of gist's releases each died there with
-the wheel and the Go module already out.
+- **PyPI** — Called at wheel-build time by `bindings/python/hatch_readme.py`.
+- **crates.io** — Writes the gitignored `bindings/rust/PROJECT_README.md` right before `cargo package` (leaving it absent otherwise so a stale copy can never ship quietly).
+- **pkg.go.dev** — `--check` also validates relative links in `bindings/go/README.md`, which `pkg.go.dev` renders verbatim.
 
-`relock.py` is the repair, and it rewrites rather than resolves: it walks the
-manifest graph to learn which packages are local, reads each declared version
-off disk, and writes it into the matching `[[package]]` block. No registry is
-contacted, so no third-party pin can move. The release workflow runs it just
-before `cargo publish --locked`.
-
-```bash
-python3 tools/relock.py bindings/rust           # re-pin in place
-python3 tools/relock.py bindings/rust --check   # exit 1 if a pin is behind
+```sh
+python3 tools/registry_readme.py --check # CI gate (writes nothing)
+python3 tools/registry_readme.py         # mint bindings/rust/PROJECT_README.md
 ```
 
-## The README, on an index that is not GitHub
+## Cargo lock re-pinning (`relock.py`)
 
-PyPI and crates.io each show a README as the whole project page, and each
-resolves a relative link against its own URL rather than against GitHub. A
-repository-relative path is a 404 under `pypi.org/project/blast-search/`, and on
-crates.io a well-formed URL into the crate's own subdirectory pointing at a file
-that was never there - the worse of the two, because nothing looks broken.
+Release-please bumps `Cargo.toml` manifests, not `Cargo.lock`, and sibling crates can version independently — causing `cargo publish --locked` to fail at release time. `relock.py` walks local `path` dependencies from a crate directory and rewrites only their `version = "..."` entries in `Cargo.lock`, leaving every third-party pin untouched.
 
-`registry_readme.py` is the one rewriter both ends share. It absolutizes every
-relative target against the `repository` URL the manifest already declares -
-`raw` for an image, `tree` or `blob` by what the path is on disk - and refuses
-outright on a target the repository does not contain. Python calls it from
-`bindings/python/hatch_readme.py` at wheel-build time, so the corrected page
-exists only inside the artifact. Cargo has no metadata hook, so for crates.io
-this writes `bindings/rust/PROJECT_README.md`, which is gitignored and which
-`readme` points at: `cargo package` fails loudly if it was never generated, and
-`cargo build` never reads it.
-
-```bash
-python3 tools/registry_readme.py --check   # the gate (CI's `version` job)
-python3 tools/registry_readme.py           # mint bindings/rust/PROJECT_README.md
+```sh
+python3 tools/relock.py bindings/rust         # re-pin in place
+python3 tools/relock.py bindings/rust --check # exit 1 if any local pin is behind
 ```
 
-Mint it immediately before `cargo package`, never earlier. A missing file fails
-loudly; a stale one would ship quietly, so absent is the state to leave it in.
+## Copyright headers (`copyright/`)
 
-## One version, and where the copies are
+Enforces Billy Company copyright headers on tracked and new source files without touching non-source formats or third-party exclusions listed in `.copyright.json`. See [`copyright/README.md`](copyright/README.md) for exclusion syntax and options.
 
-`build.zig.zon`'s `.version` is the single place this package's version is
-written. `src/root.zig` reads it through a build option — which is what
-`blast --version` and the `--schema` manifest answer with — Rust reads
-`CARGO_PKG_VERSION`, and Python reads its installed distribution metadata. None
-of them restate the number.
-
-What remains is the two publishing manifests, which cannot import anything.
-Each carries an `x-release-please-version` marker that `release-please-config.json`
-lists and the release bot rewrites in one commit. This gate discovers those
-markers rather than holding a list, so it fails both on a mirror that drifted
-and on one the release config never learned about.
-
-This package composes three siblings, and each is a **different axis**:
-`irregex`, `relate`, and `gist` version on their own schedules and are pinned as
-dependencies, never mirrored here. The face used to print the engine's version
-as its own — 1.0.0 against a package at 0.1.0 — which is the drift this
-arrangement exists to make impossible.
+```sh
+python3 tools/copyright/check.py
+python3 tools/copyright/check.py --fix --year 2026
+```

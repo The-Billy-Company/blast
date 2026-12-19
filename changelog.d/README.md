@@ -1,32 +1,24 @@
-# `changelog.d/` — towncrier news fragments
+# Changelog Fragments
 
-Per-change fragments for `blast`. They fold into
-[`../CHANGELOG.md`](../CHANGELOG.md) on release build — not something you
-hand-edit into the changelog mid-PR.
+Per-change release notes for `blast`, managed by [towncrier](https://towncrier.readthedocs.io/) and configured in [`../towncrier.toml`](../towncrier.toml). Fragments live here during development and fold into [`../CHANGELOG.md`](../CHANGELOG.md) on release — never hand-edit `CHANGELOG.md` in a PR.
 
-```bash
+## Writing a fragment
+
+Add a fragment named `+<slug>.<type>.md` in the same PR as any user-visible, API, behavior, performance, or security change (skip only comment-only, format-only, or purely internal refactors).
+
+```sh
 towncrier create +<slug>.<type>.md
-# write the fragment body, then on release:
+# on release:
 towncrier build --version x.y.z
 ```
 
-Fragment shape: `+<slug>.<type>.md`. Write one in the *same PR* as any
-user-visible / API / behavior / perf / security change. Skip only for
-comment-only, format-only, or pure-internal refactors with zero observable
-delta — when unsure, write the fragment.
+Allowed `<type>` values (rendered in this order):
 
-A fragment's `<type>` is one of `note`, `added`, `changed`, `deprecated`,
-`removed`, `fixed`, `security`. `note` is the odd one: it is the release's
-lede rather than an entry in it — prose that frames the section, rendered
-above every category because towncrier emits types in declaration order. Use
-it at most once per release, for the paragraph someone should read before the
-bullets. Everything under `changelog.d/` becomes the GitHub Release body
-verbatim on tag, so write for the person landing on the release page.
+- **`note`** — Optional release lede rendered above every category (at most one per release).
+- **`added`**, **`changed`**, **`deprecated`**, **`removed`**, **`fixed`**, **`security`** — Standard changelog entries.
 
-Scaffolding is [`../towncrier.toml`](../towncrier.toml).
+## Rules that matter
 
-A relative link is the one thing that does not survive: the fold lands these
-paragraphs in `CHANGELOG.md` at the repository root, so `../tools/x.py` — right
-from this directory — resolves outside the repository there, and the link check
-fails on the release PR rather than on the commit that wrote it. Name the path
-in backticks, or link it absolutely.
+- **Written for the release page** — Fragments become the GitHub Release body verbatim, and `wrap = false` preserves multi-paragraph Markdown and code blocks as written.
+- **No silent typos** — `towncrier.toml` sets an explicit `ignore` list (`.gitkeep`, `README.md`), so any malformed filename fails the build instead of being skipped.
+- **No relative links** — Fragments move to `CHANGELOG.md` at the repo root on release, where paths like `../tools/x.py` break. Write repo paths in backticks or use absolute URLs.
